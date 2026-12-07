@@ -64,9 +64,59 @@ std::string byte_to_hex_(uint8_t value) {
     return ret;
   }
 
-  bool TaiXia::write_command_(const uint8_t *command, uint8_t *response, uint8_t len, uint8_t rlen) {
-    return this->write_command_(command, response, len, rlen, 6000);
+bool TaiXia::write_command_(const uint8_t *command, uint8_t *response, uint8_t len, uint8_t rlen, uint32_t timeout) {
+  ESP_LOGV(TAG, "command %02x %02x %02x %02x %02x %02x, wait %u us",
+           command[0], command[1], command[2], command[3], command[4], command[5],
+           this->response_time_);
+
+  if (response == nullptr || rlen == 0) {
+    this->write_array(command, len);
+    this->flush();
+    return true;
   }
+
+  // 清空殘留接收緩衝區，避免讀到上一筆指令的舊資料
+  while (this->available()) {
+    uint8_t discard;
+    this->read_byte(&discard);
+  }
+
+  this->write_array(command, len);
+  this->flush();
+
+  if (this->response_time_ != 0) {
+    delayMicroseconds(this->response_time_);
+  }
+
+  // 將原本傳入的 timeout 視為等待上限（若傳入 6000 / 60000 這種數值，轉為毫秒上限至少 500ms）
+  uint32_t wait_ms = (timeout > 1000) ? (timeout / 10) : timeout;
+  if (wait_ms < 500) {
+    wait_ms = 500;
+  }
+
+  uint32_t start_ms = millis();
+  while (this->available() < rlen) {
+    if (millis() - start_ms >= wait_ms) {
+      ESP_LOGW(TAG, "command timeout! avail=%u expected=%u", this->available(), rlen);
+      return false;
+    }
+    delay(1);
+  }
+
+  bool ret = this->read_array(response, rlen);
+  if (!ret) {
+    ESP_LOGW(TAG, "read_array failed");
+    return false;
+  }
+
+  uint8_t crc = this->checksum(response, rlen - 1);
+  if (crc != response[rlen - 1]) {
+    ESP_LOGW(TAG, "checksum mismatch: calc=0x%02x recv=0x%02x", crc, response[rlen - 1]);
+    return false;
+  }
+
+  return true;
+}
 
   void TaiXia::get_info_() {
     uint8_t i;
