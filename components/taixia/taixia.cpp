@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <string>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "taixia.h"
@@ -7,6 +9,14 @@ namespace taixia {
 
 static const char *const TAG = "taixia";
 static const uint8_t RESPONSE_LENGTH = 255;
+
+namespace {
+std::string byte_to_hex_(uint8_t value) {
+  char buf[4];
+  std::snprintf(buf, sizeof(buf), "%02x", value);
+  return std::string(buf);
+}
+}  // namespace
 
   void TaiXia::dump_config() {
     ESP_LOGCONFIG(TAG, "TaiXIA:");
@@ -68,7 +78,7 @@ static const uint8_t RESPONSE_LENGTH = 255;
     if ((this->buffer_[0] >= 0x0) && (this->buffer_[1] == 0x0) && (this->buffer_[2] == SERVICE_ID_READ_VERSION)) {
       if (this->version_textsensor_ != nullptr) {
         std::string version;
-        version = format_hex_pretty(this->buffer_[3]) + "." + format_hex_pretty(this->buffer_[4]);
+        version = byte_to_hex_(this->buffer_[3]) + "." + byte_to_hex_(this->buffer_[4]);
         this->version_textsensor_->publish_state(version);
       }
     }
@@ -83,7 +93,7 @@ static const uint8_t RESPONSE_LENGTH = 255;
     if ((this->buffer_[0] >= 0x0) && (this->buffer_[1] == 0x0) && (this->buffer_[2] == SERVICE_ID_READ_SA_ID)) {
       if (this->sa_id_textsensor_ != nullptr) {
         std::string sa_id;
-        sa_id = format_hex_pretty(this->buffer_[3]) + format_hex_pretty(this->buffer_[4]);
+        sa_id = byte_to_hex_(this->buffer_[3]) + byte_to_hex_(this->buffer_[4]);
         this->sa_id_textsensor_->publish_state(sa_id);
       }
       // if not preset sa_id
@@ -102,7 +112,7 @@ static const uint8_t RESPONSE_LENGTH = 255;
       std::string brand;
       for (i = 3; i < this->buffer_[0]; i++) {
         if (this->buffer_[i] != 0x0) {
-          brand = brand + str_sprintf("%c", this->buffer_[i]);
+          brand += static_cast<char>(this->buffer_[i]);
         } else {
           break;
         }
@@ -123,7 +133,7 @@ static const uint8_t RESPONSE_LENGTH = 255;
       std::string model;
       for (i = 3; i < this->buffer_[0]; i++) {
         if (this->buffer_[i] != 0x0) {
-          model = model + str_sprintf("%c", this->buffer_[i]);
+          model += static_cast<char>(this->buffer_[i]);
         } else {
           break;
         }
@@ -161,7 +171,7 @@ static const uint8_t RESPONSE_LENGTH = 255;
         start = 3;
 
       for (i = start; i < this->buffer_[0]; i++) {
-        services = services + format_hex_pretty(this->buffer_[i]) + " ";
+        services = services + byte_to_hex_(this->buffer_[i]) + " ";
       }
       if (this->services_textsensor_ != nullptr) {
         this->services_textsensor_->publish_state(services);
@@ -185,7 +195,7 @@ static const uint8_t RESPONSE_LENGTH = 255;
       std::string brand;
       for (i = 8; i < this->buffer_[0]; i++) {
         if (this->buffer_[i] != 0x0) {
-          brand = brand + str_sprintf("%c", this->buffer_[i]);
+          brand += static_cast<char>(this->buffer_[i]);
         } else {
           break;
         }
@@ -194,7 +204,7 @@ static const uint8_t RESPONSE_LENGTH = 255;
       std::string model;
       for (j = i + 1; j < this->buffer_[0]; j++) {
         if (this->buffer_[j] != 0x0) {
-          model = model + str_sprintf("%c", this->buffer_[j]);
+          model += static_cast<char>(this->buffer_[j]);
         } else {
           break;
         }
@@ -202,12 +212,12 @@ static const uint8_t RESPONSE_LENGTH = 255;
 
       std::string services;
       for (k = j + 1; k < this->buffer_[0]; k++) {
-        services = services + format_hex_pretty(this->buffer_[k]) + " ";
+        services = services + byte_to_hex_(this->buffer_[k]) + " ";
       }
 
       if (this->sa_id_textsensor_ != nullptr) {
         std::string sa_id;
-        sa_id = format_hex_pretty(this->buffer_[6]) + format_hex_pretty(this->buffer_[7]);
+        sa_id = byte_to_hex_(this->buffer_[6]) + byte_to_hex_(this->buffer_[7]);
         this->sa_id_textsensor_->publish_state(sa_id);
       }
       if (this->brand_textsensor_ != nullptr) {
@@ -221,7 +231,7 @@ static const uint8_t RESPONSE_LENGTH = 255;
       }
       if (this->version_textsensor_ != nullptr) {
         std::string version;
-        version = format_hex_pretty(this->buffer_[3]) + "." + format_hex_pretty(this->buffer_[4]);
+        version = byte_to_hex_(this->buffer_[3]) + "." + byte_to_hex_(this->buffer_[4]);
         this->version_textsensor_->publish_state(version);
       }
 
