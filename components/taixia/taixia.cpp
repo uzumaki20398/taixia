@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <string>
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "taixia.h"
@@ -34,89 +35,62 @@ std::string byte_to_hex_(uint8_t value) {
   }
 
   bool TaiXia::write_command_(const uint8_t *command, uint8_t *response, uint8_t len, uint8_t rlen, uint32_t timeout) {
-    ESP_LOGV(TAG, "command %x %x %x %x %x %x, wait %d us", command[0], command[1], command[2], command[3], command[4], command[5], this->response_time_);
+    ESP_LOGV(TAG, "command %02x %02x %02x %02x %02x %02x, wait %u us",
+             command[0], command[1], command[2], command[3], command[4], command[5],
+             this->response_time_);
 
-    if (response == nullptr)
+    if (response == nullptr || rlen == 0) {
+      this->write_array(command, len);
+      this->flush();
       return true;
+    }
 
-    this->flush();
+    // 清空殘留接收緩衝區，避免讀到上一筆指令的舊資料
+    while (this->available()) {
+      uint8_t discard;
+      this->read_byte(&discard);
+    }
 
     this->write_array(command, len);
+    this->flush();
 
     if (this->response_time_ != 0) {
       delayMicroseconds(this->response_time_);
-      while (!available() && timeout > 0) {
-        timeout--;
-        if (timeout == 0) {
-            ESP_LOGE(TAG, "command timeout!");
-            return false;
-        }
-      }
     }
-    this->flush();
 
-    // wait for data
-    bool ret = this->read_array(response, rlen);
-    this->flush();
-    uint8_t crc = this->checksum(response, rlen - 1);
-    if (crc != response[rlen - 1])
+    // 將原本傳入的 timeout 視為等待上限（若傳入 6000 / 60000 這種數值，轉為毫秒上限至少 500ms）
+    uint32_t wait_ms = (timeout > 1000) ? (timeout / 10) : timeout;
+    if (wait_ms < 500) {
+      wait_ms = 500;
+    }
+
+    uint32_t start_ms = millis();
+    while (this->available() < rlen) {
+      if (millis() - start_ms >= wait_ms) {
+        ESP_LOGW(TAG, "command timeout! avail=%u expected=%u", this->available(), rlen);
         return false;
-    return ret;
-  }
+      }
+      delay(1);
+    }
 
-bool TaiXia::write_command_(const uint8_t *command, uint8_t *response, uint8_t len, uint8_t rlen, uint32_t timeout) {
-  ESP_LOGV(TAG, "command %02x %02x %02x %02x %02x %02x, wait %u us",
-           command[0], command[1], command[2], command[3], command[4], command[5],
-           this->response_time_);
+    bool ret = this->read_array(response, rlen);
+    if (!ret) {
+      ESP_LOGW(TAG, "read_array failed");
+      return false;
+    }
 
-  if (response == nullptr || rlen == 0) {
-    this->write_array(command, len);
-    this->flush();
+    uint8_t crc = this->checksum(response, rlen - 1);
+    if (crc != response[rlen - 1]) {
+      ESP_LOGW(TAG, "checksum mismatch: calc=0x%02x recv=0x%02x", crc, response[rlen - 1]);
+      return false;
+    }
+
     return true;
   }
 
-  // 清空殘留接收緩衝區，避免讀到上一筆指令的舊資料
-  while (this->available()) {
-    uint8_t discard;
-    this->read_byte(&discard);
+  bool TaiXia::write_command_(const uint8_t *command, uint8_t *response, uint8_t len, uint8_t rlen) {
+    return this->write_command_(command, response, len, rlen, 6000);
   }
-
-  this->write_array(command, len);
-  this->flush();
-
-  if (this->response_time_ != 0) {
-    delayMicroseconds(this->response_time_);
-  }
-
-  // 將原本傳入的 timeout 視為等待上限（若傳入 6000 / 60000 這種數值，轉為毫秒上限至少 500ms）
-  uint32_t wait_ms = (timeout > 1000) ? (timeout / 10) : timeout;
-  if (wait_ms < 500) {
-    wait_ms = 500;
-  }
-
-  uint32_t start_ms = millis();
-  while (this->available() < rlen) {
-    if (millis() - start_ms >= wait_ms) {
-      ESP_LOGW(TAG, "command timeout! avail=%u expected=%u", this->available(), rlen);
-      return false;
-    }
-    delay(1);
-  }
-
-  bool ret = this->read_array(response, rlen);
-  if (!ret) {
-    ESP_LOGW(TAG, "read_array failed");
-    return false;
-  }
-
-  uint8_t crc = this->checksum(response, rlen - 1);
-  if (crc != response[rlen - 1]) {
-    ESP_LOGW(TAG, "checksum mismatch: calc=0x%02x recv=0x%02x", crc, response[rlen - 1]);
-    return false;
-  }
-
-  return true;
-}
 
   void TaiXia::get_info_() {
     uint8_t i;
@@ -448,85 +422,3 @@ bool TaiXia::write_command_(const uint8_t *command, uint8_t *response, uint8_t l
     else {
       uint8_t response[RESPONSE_LENGTH];
       uint8_t cmd[6] = {0x06, sa_id, (uint8_t)(WRITE | service_id), 0x00, 0x00, 0x00};
-      cmd[4] = value;
-      cmd[5] = this->checksum(cmd, 5);
-
-      this->write_command_(cmd, response, 6, 6);
-    }
-  }
-
-  void TaiXia::readline(bool handle_response) {
-      uint8_t c, len;
-      uint8_t response[255];
-      read_byte(&c);
-
-      this->len_ = c;
-      this->buffer_.push_back(c);
-
-      len = this->len_ - 1;
-      if ((this->max_length_ > 6) && (len >= this->max_length_))
-          len = this->max_length_;
-
-      // wait for data
-      read_array(response, len);
-
-      for (uint8_t i = 0; i < len; i++) {
-        this->buffer_.push_back(response[i]);
-      }
-
-      if (handle_response) {
-        auto crc = this->checksum(response, len - 1) ^ (len + 1);
-        if (crc == response[len - 1]) {
-          for (auto &listener : this->listeners_)
-            listener->on_response(this->sa_id_, this->buffer_);
-        }
-        this->buffer_.clear();
-      }
-  }
-
-  void TaiXia::loop() {
-    if (!available())
-      return;
-
-    while (available()) {
-      readline(true);
-    }
-  }
-
-  bool TaiXia::send(uint8_t packet_length, uint8_t data_type, uint8_t sa_id, uint8_t service_id, uint16_t data) {
-    uint8_t frame[255];
-
-    if (this->protocol_ != data_type)
-      data_type = this->protocol_;
-
-    if (data_type == 1) {
-      frame[0] = packet_length;
-      frame[1] = sa_id;
-      frame[2] = service_id;
-      // ....
-    } else {
-      frame[0] = packet_length;
-      frame[1] = sa_id;
-      frame[2] = service_id;
-      frame[3] = data >> 8;
-      frame[4] = data >> 0;
-      auto crc = this->checksum(frame, 5);
-      frame[5] =  crc;
-    }
-
-    this->write_array(frame, packet_length);
-    this->flush();
-    if (this->response_time_ != 0) {
-      delayMicroseconds(this->response_time_);
-    }
-    return true;
-  }
-
-  void TaiXiaListener::on_response(uint16_t sa_id, std::vector<uint8_t> &response) {
-//    if ((this->sa_id_ != 0xffff) && (this->sa_id_ != sa_id))
-//      return;
-    this->handle_response(response);
-  }
-
-}  // namespace taixia
-}  // namespace esphome
