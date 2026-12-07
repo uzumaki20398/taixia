@@ -189,12 +189,15 @@ static const char *const TAG = "taixia.fan";
     }
   }
 
-  fan::FanTraits TaiXiaFan::get_traits() {
-    fan::FanTraits traits = fan::FanTraits(this->oscillation_.has_value(), this->speed_.has_value(), false,
-                          this->speed_count_);
-    traits.set_supported_preset_modes(this->preset_modes_);
-    return traits;
-  }
+fan::FanTraits TaiXiaFan::get_traits() {
+  fan::FanTraits traits = fan::FanTraits(
+      this->oscillation_.has_value(),
+      this->speed_.has_value(),
+      false,
+      this->speed_count_);
+  this->wire_preset_modes_(traits);
+  return traits;
+}
 
   void TaiXiaFan::control(const fan::FanCall &call) {
     bool set_speed = false;
